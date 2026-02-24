@@ -5,10 +5,10 @@ import numpy as np
 import customtkinter as ctk
 from PIL import Image
 from tkinter import filedialog
-from typing import Optional, List
+from typing import Optional, List, Tuple
 
 from ..face_db import FaceDatabase
-from ..recognizer import RecognitionResult
+from ..recognizer import detect_all, RecognitionResult
 
 CLR_PANEL   = "#161b22"
 CLR_CARD    = "#1c2333"
@@ -33,9 +33,9 @@ class ImagePanel:
     """
 
     def __init__(self, parent, face_db: FaceDatabase):
-        self.face_db      = face_db
-        self._orig_image: Optional[np.ndarray] = None   # BGR original
-        self._result_image: Optional[np.ndarray] = None
+        self.face_db        = face_db
+        self._orig_image:   Optional[np.ndarray] = None
+        self._all_faces:    list = []   # [(embedding, bbox, score), ...]
 
         self.frame = ctk.CTkFrame(parent, fg_color=CLR_PANEL, corner_radius=12)
         self._build()
@@ -83,7 +83,8 @@ class ImagePanel:
         img_card.grid(row=1, column=0, sticky="nsew", padx=(14, 6), pady=6)
 
         self.img_label = ctk.CTkLabel(
-            img_card, text="אין תמונה — לחץ 'העלה תמונה'",
+            img_card,
+            text="אין תמונה — לחץ 'העלה תמונה'",
             font=ctk.CTkFont(size=14), text_color=CLR_MUTED,
             width=PREVIEW_W, height=PREVIEW_H)
         self.img_label.pack(expand=True, fill="both", padx=8, pady=8)
@@ -140,26 +141,21 @@ class ImagePanel:
     # ------------------------------------------------------------------ #
 
     def _upload(self):
-        path = filedialog.askopenfilename(
-            title="בחר תמונה",
-            filetypes=SUPPORTED)
+        path = filedialog.askopenfilename(title="בחר תמונה", filetypes=SUPPORTED)
         if not path:
             return
-
         img = cv2.imread(path)
         if img is None:
             self.status_label.configure(
                 text="❌  לא ניתן לפתוח תמונה זו", text_color=CLR_DANGER)
             return
-
-        self._orig_image   = img
-        self._result_image = None
+        self._orig_image  = img
+        self._all_faces   = []
         self._show_image(img)
         self.identify_btn.configure(state="normal")
         self.save_face_btn.configure(state="disabled")
         self.status_label.configure(
-            text=f"תמונה נטענה:  {os.path.basename(path)}",
-            text_color=CLR_MUTED)
+            text=f"תמונה נטענה:  {os.path.basename(path)}", text_color=CLR_MUTED)
         self._clear_results()
 
     def _identify(self):
@@ -171,18 +167,12 @@ class ImagePanel:
         threading.Thread(target=self._do_identify, args=(frame,), daemon=True).start()
 
     def _do_identify(self, frame: np.ndarray):
-        import face_recognition
-
-        rgb       = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
-        locations = face_recognition.face_locations(rgb, model="hog")
-        encodings = face_recognition.face_encodings(rgb, locations)
-
+        self._all_faces = detect_all(frame)  # [(emb, (top,r,b,l), score), ...]
         results: List[RecognitionResult] = []
-        for enc, loc in zip(encodings, locations):
-            name, conf = self.face_db.identify(enc)
+        for emb, loc, _ in self._all_faces:
+            name, conf = self.face_db.identify(emb)
             results.append((name, conf, loc))
 
-        # annotate image
         annotated = self._annotate(frame, results)
         self.frame.after(0, lambda: self._on_identify_done(annotated, results))
 
@@ -202,44 +192,36 @@ class ImagePanel:
 
     def _on_identify_done(self, annotated: np.ndarray,
                           results: List[RecognitionResult]):
-        self._result_image = annotated
         self.identify_btn.configure(state="normal", text="🔍  זהה פנים")
         self._show_image(annotated)
         self._render_results(results)
-
         if not results:
             self.status_label.configure(
                 text="לא נמצאו פנים בתמונה", text_color=CLR_WARN)
         else:
             self.status_label.configure(
                 text=f"נמצאו {len(results)} פנים", text_color=CLR_SUCCESS)
-            # אפשר שמירה אם יש פנים שלא זוהו
             has_unknown = any(r[0] == "לא ידוע" for r in results)
-            self.save_face_btn.configure(
-                state="normal" if has_unknown else "disabled")
+            self.save_face_btn.configure(state="normal" if has_unknown else "disabled")
 
     def _save_face_from_image(self):
         name = self.save_name_entry.get().strip()
-        if not self._orig_image is None and name:
-            import face_recognition
-            rgb  = cv2.cvtColor(self._orig_image, cv2.COLOR_BGR2RGB)
-            locs = face_recognition.face_locations(rgb, model="hog")
-            encs = face_recognition.face_encodings(rgb, locs)
-            if encs:
-                top, right, bottom, left = locs[0]
-                crop = self._orig_image[top:bottom, left:right]
-                self.face_db.add_face(name, encs[0], crop)
-                self.save_name_entry.delete(0, "end")
-                self.save_face_btn.configure(state="disabled")
-                self.status_label.configure(
-                    text=f"✅  '{name}' נשמר למאגר!", text_color=CLR_SUCCESS)
+        if not name or not self._all_faces or self._orig_image is None:
+            return
+        emb, (top, right, bottom, left), _ = self._all_faces[0]
+        t, r, b, l = max(0, top), max(0, right), max(0, bottom), max(0, left)
+        crop = self._orig_image[t:b, l:r]
+        self.face_db.add_face(name, emb, crop)
+        self.save_name_entry.delete(0, "end")
+        self.save_face_btn.configure(state="disabled")
+        self.status_label.configure(
+            text=f"✅  '{name}' נשמר למאגר!", text_color=CLR_SUCCESS)
 
     # ------------------------------------------------------------------ #
     # Display helpers
     # ------------------------------------------------------------------ #
 
     def _show_image(self, frame: np.ndarray):
-        # Scale to fit preview while keeping aspect ratio
         h, w = frame.shape[:2]
         scale = min(PREVIEW_W / w, PREVIEW_H / h)
         nw, nh = int(w * scale), int(h * scale)
@@ -265,8 +247,7 @@ class ImagePanel:
 
         for i, (name, conf, _) in enumerate(results, 1):
             known = name != "לא ידוע"
-            card  = ctk.CTkFrame(self.results_frame, fg_color=CLR_PANEL,
-                                 corner_radius=8)
+            card  = ctk.CTkFrame(self.results_frame, fg_color=CLR_PANEL, corner_radius=8)
             card.pack(fill="x", pady=4, padx=4)
 
             ctk.CTkLabel(
@@ -282,21 +263,17 @@ class ImagePanel:
             ).pack(anchor="w", padx=10)
 
             if known:
-                # progress bar לביטחון
-                bar_frame = ctk.CTkFrame(card, fg_color="transparent")
-                bar_frame.pack(fill="x", padx=10, pady=(2, 8))
-                ctk.CTkProgressBar(
-                    bar_frame, width=160, height=8,
-                    corner_radius=4,
-                    progress_color=CLR_SUCCESS,
-                    fg_color="#21262d"
-                ).pack(side="left")
+                bar_row = ctk.CTkFrame(card, fg_color="transparent")
+                bar_row.pack(fill="x", padx=10, pady=(2, 8))
+                bar = ctk.CTkProgressBar(
+                    bar_row, width=160, height=8, corner_radius=4,
+                    progress_color=CLR_SUCCESS, fg_color="#21262d")
+                bar.set(conf)
+                bar.pack(side="left")
                 ctk.CTkLabel(
-                    bar_frame, text=f"  {conf:.0%}",
+                    bar_row, text=f"  {conf:.0%}",
                     font=ctk.CTkFont(size=12), text_color=CLR_TEXT
                 ).pack(side="left")
-                # set bar value after pack
-                card.winfo_children()[-2].winfo_children()[0].set(conf)
             else:
                 ctk.CTkLabel(
                     card, text="לא זוהה במאגר",

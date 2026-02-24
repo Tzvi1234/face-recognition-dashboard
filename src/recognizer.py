@@ -1,46 +1,94 @@
+"""
+מנוע זיהוי פנים מבוסס InsightFace + ONNX Runtime.
+אין צורך בקומפילציה — עובד על כל גרסת Python ו-Windows.
+
+המודלים מורידים אוטומטית בהרצה הראשונה (~330MB) אל ~/.insightface/models/
+"""
+
 import threading
 import time
-import cv2
 import numpy as np
+import cv2
 from typing import List, Tuple, Optional, Callable
+from numpy.linalg import norm
 
 from .face_db import FaceDatabase
 
-# (שם, confidence, (top, right, bottom, left))
-RecognitionResult = Tuple[str, float, Tuple[int, int, int, int]]
+RecognitionResult = Tuple[str, float, Tuple[int, int, int, int]]  # name, conf, (top,right,bottom,left)
+
+# ── Singleton analyzer (נטען פעם אחת) ──────────────────────────────────
+_analyzer      = None
+_analyzer_lock = threading.Lock()
+_analyzer_ready = threading.Event()
 
 
-def detect_and_encode(frame: np.ndarray) -> Tuple[Optional[np.ndarray], Optional[np.ndarray]]:
+def _build_analyzer():
+    global _analyzer
+    from insightface.app import FaceAnalysis
+    app = FaceAnalysis(
+        name="buffalo_l",
+        providers=["CPUExecutionProvider"])
+    app.prepare(ctx_id=-1, det_size=(480, 480))
+    _analyzer = app
+    _analyzer_ready.set()
+
+
+def preload():
+    """מאתחל את המודל ב-background thread (קרא אחת בהפעלת האפליקציה)."""
+    threading.Thread(target=_build_analyzer, daemon=True).start()
+
+
+def get_analyzer():
+    if _analyzer is None:
+        _analyzer_ready.wait()  # חכה עד שייטען
+    return _analyzer
+
+
+# ── ממשק ציבורי ─────────────────────────────────────────────────────────
+
+def detect_and_encode(frame: np.ndarray
+                      ) -> Tuple[Optional[np.ndarray], Optional[np.ndarray]]:
     """
-    מאתר פנים יחידות בפריים ומחזיר (encoding, face_crop).
+    מאתר פנים יחידות ומחזיר (embedding 512-d, face_crop BGR).
     מחזיר (None, None) אם לא נמצאו פנים.
     """
-    import face_recognition
-    rgb       = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
-    locations = face_recognition.face_locations(rgb, model="hog")
-    if not locations:
+    analyzer = get_analyzer()
+    if analyzer is None:
         return None, None
-    encodings = face_recognition.face_encodings(rgb, locations[:1])
-    if not encodings:
+    faces = analyzer.get(frame)
+    if not faces:
         return None, None
+    face = max(faces, key=lambda f: f.det_score)
+    x1, y1, x2, y2 = [max(0, int(v)) for v in face.bbox]
+    crop = frame[y1:y2, x1:x2]
+    return face.normed_embedding, crop
 
-    top, right, bottom, left = locations[0]
-    face_crop = frame[top:bottom, left:right]
-    return encodings[0], face_crop
 
+def detect_all(frame: np.ndarray
+               ) -> List[Tuple[np.ndarray, Tuple[int, int, int, int], float]]:
+    """
+    מאתר את כל הפנים בתמונה.
+    מחזיר רשימה של (embedding, (top, right, bottom, left), det_score).
+    """
+    analyzer = get_analyzer()
+    if analyzer is None:
+        return []
+    results = []
+    for face in analyzer.get(frame):
+        x1, y1, x2, y2 = [max(0, int(v)) for v in face.bbox]
+        results.append((face.normed_embedding, (y1, x2, y2, x1), float(face.det_score)))
+    return results
+
+
+# ── Thread זיהוי רציף ───────────────────────────────────────────────────
 
 class FaceRecognizer:
-    """
-    רץ ב-thread נפרד, מקבל פריימים מהמצלמה,
-    מזהה פנים ומחזיר תוצאות ל-UI.
-    """
-
     def __init__(self, face_db: FaceDatabase):
-        self.face_db       = face_db
-        self._results:     List[RecognitionResult] = []
-        self._lock         = threading.Lock()
-        self._running      = False
-        self._get_frame:   Optional[Callable] = None
+        self.face_db    = face_db
+        self._results:  List[RecognitionResult] = []
+        self._lock      = threading.Lock()
+        self._running   = False
+        self._get_frame: Optional[Callable] = None
 
     def start(self, get_frame_callback: Callable):
         self._get_frame = get_frame_callback
@@ -54,28 +102,22 @@ class FaceRecognizer:
         with self._lock:
             return list(self._results)
 
-    # ------------------------------------------------------------------ #
-
     def _loop(self):
-        import face_recognition
+        # ממתין שהמודל ייטען
+        _analyzer_ready.wait()
+        analyzer = get_analyzer()
         while self._running:
             frame = self._get_frame()
             if frame is not None:
-                results = self._process(frame, face_recognition)
+                results = self._process(frame, analyzer)
                 with self._lock:
                     self._results = results
-            time.sleep(0.12)   # ~8 recognitions/sec
+            time.sleep(0.12)
 
-    def _process(self, frame: np.ndarray, fr) -> List[RecognitionResult]:
-        # מוריד רזולוציה לזירוז
-        small  = cv2.resize(frame, (0, 0), fx=0.5, fy=0.5)
-        rgb    = cv2.cvtColor(small, cv2.COLOR_BGR2RGB)
-        locs   = fr.face_locations(rgb, model="hog")
-        encs   = fr.face_encodings(rgb, locs)
-
+    def _process(self, frame: np.ndarray, analyzer) -> List[RecognitionResult]:
         results = []
-        for enc, loc in zip(encs, locs):
-            name, conf = self.face_db.identify(enc)
-            top, right, bottom, left = [x * 2 for x in loc]   # scale back
-            results.append((name, conf, (top, right, bottom, left)))
+        for face in analyzer.get(frame):
+            name, conf = self.face_db.identify(face.normed_embedding)
+            x1, y1, x2, y2 = [max(0, int(v)) for v in face.bbox]
+            results.append((name, conf, (y1, x2, y2, x1)))
         return results

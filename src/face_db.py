@@ -2,48 +2,47 @@ import os
 import pickle
 import numpy as np
 from typing import Dict, List, Tuple
+from numpy.linalg import norm
 
 DB_PATH   = "faces_db.pkl"
 FACES_DIR = "face_images"
 
+# InsightFace normed_embedding — cosine similarity threshold
+# ערכים: 1.0 = זהה, 0.0 = שונה לחלוטין
+# ספף טוב: 0.35 (קצת יותר גמיש לתנאי תאורה שונים)
+THRESHOLD = 0.35
+
 
 class FaceDatabase:
-    """
-    מאגר פנים — שומר encodings (וקטור 128 מימד לכל פנים).
-    כל אדם יכול להיות עם מספר encodings (מזוויות שונות) לדיוק גבוה יותר.
-    """
-
     def __init__(self):
-        self._db: Dict[str, List[np.ndarray]] = {}   # name → [encoding, ...]
+        self._db: Dict[str, List[np.ndarray]] = {}
         os.makedirs(FACES_DIR, exist_ok=True)
         self._load()
 
     # ------------------------------------------------------------------ #
 
-    def add_face(self, name: str, encoding: np.ndarray,
+    def add_face(self, name: str, embedding: np.ndarray,
                  face_image: np.ndarray | None = None):
-        """הוסף encoding לאדם. שמור תמונת פנים אם סופקה."""
         name = name.strip()
         if not name:
             return
         if name not in self._db:
             self._db[name] = []
-        self._db[name].append(encoding)
+        # שמור embedding מנורמל
+        emb = embedding / (norm(embedding) + 1e-6)
+        self._db[name].append(emb)
 
-        # שמור תמונה (לתצוגה בפאנל)
         if face_image is not None:
             import cv2
-            img_path = os.path.join(FACES_DIR, f"{name}.jpg")
-            cv2.imwrite(img_path, face_image)
-
+            path = os.path.join(FACES_DIR, f"{name}.jpg")
+            cv2.imwrite(path, face_image)
         self._save()
 
     def remove_face(self, name: str):
         self._db.pop(name, None)
-        # מחק תמונה אם קיימת
-        img_path = os.path.join(FACES_DIR, f"{name}.jpg")
-        if os.path.exists(img_path):
-            os.remove(img_path)
+        path = os.path.join(FACES_DIR, f"{name}.jpg")
+        if os.path.exists(path):
+            os.remove(path)
         self._save()
 
     def get_names(self) -> List[str]:
@@ -58,29 +57,32 @@ class FaceDatabase:
 
     # ------------------------------------------------------------------ #
 
-    def identify(self, encoding: np.ndarray,
-                 tolerance: float = 0.55) -> Tuple[str, float]:
+    def identify(self, embedding: np.ndarray) -> Tuple[str, float]:
         """
+        השוואת cosine similarity מול כל הפנים השמורות.
         מחזיר (שם, confidence 0-1).
-        confidence=1 → התאמה מושלמת, confidence=0 → לא זוהה.
+        InsightFace מחזיר normed_embedding אז dot-product = cosine similarity.
         """
-        import face_recognition
-
         if not self._db:
             return "לא ידוע", 0.0
 
-        best_name       = "לא ידוע"
-        best_confidence = 0.0
+        emb  = embedding / (norm(embedding) + 1e-6)
+        best_name = "לא ידוע"
+        best_sim  = -1.0
 
-        for name, known_encodings in self._db.items():
-            distances   = face_recognition.face_distance(known_encodings, encoding)
-            min_dist    = float(min(distances))
-            confidence  = max(0.0, 1.0 - min_dist / tolerance)
-            if min_dist <= tolerance and confidence > best_confidence:
-                best_name       = name
-                best_confidence = confidence
+        for name, known_list in self._db.items():
+            for known_emb in known_list:
+                sim = float(np.dot(emb, known_emb))
+                if sim > best_sim:
+                    best_sim  = sim
+                    best_name = name
 
-        return best_name, min(best_confidence, 1.0)
+        if best_sim < THRESHOLD:
+            return "לא ידוע", 0.0
+
+        # נרמל confidence לטווח [0, 1]
+        confidence = (best_sim - THRESHOLD) / (1.0 - THRESHOLD)
+        return best_name, min(confidence, 1.0)
 
     # ------------------------------------------------------------------ #
 

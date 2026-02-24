@@ -3,15 +3,17 @@ import customtkinter as ctk
 
 from ..camera import SharedCamera
 from ..face_db import FaceDatabase
+from ..recognizer import _analyzer_ready
 from .add_panel import AddFacePanel
 from .scan_panel import ScanPanel
 from .image_panel import ImagePanel
 
-CLR_HEADER = "#0d1117"
-CLR_BG     = "#0d1117"
-CLR_TEXT   = "#e6edf3"
-CLR_MUTED  = "#8b949e"
-CLR_ACCENT = "#388bfd"
+CLR_HEADER  = "#0d1117"
+CLR_BG      = "#0d1117"
+CLR_TEXT    = "#e6edf3"
+CLR_MUTED   = "#8b949e"
+CLR_ACCENT  = "#388bfd"
+CLR_SUCCESS = "#3fb950"
 
 
 class App:
@@ -51,6 +53,13 @@ class App:
             font=ctk.CTkFont(size=13), text_color=CLR_MUTED)
         self.db_count_label.pack(side="right", padx=22)
 
+        # ── מחוון טעינת מודל ────────────────────────────────────────────
+        self.model_label = ctk.CTkLabel(
+            header, text="⏳  טוען מודל AI…",
+            font=ctk.CTkFont(size=12), text_color=CLR_MUTED)
+        self.model_label.pack(side="right", padx=8)
+        self._poll_model_ready()
+
         # ── Tab bar ─────────────────────────────────────────────────────
         tabview = ctk.CTkTabview(self.root, fg_color=CLR_BG,
                                  segmented_button_fg_color="#161b22",
@@ -84,6 +93,13 @@ class App:
         self.image_panel.frame.pack(fill="both", expand=True, padx=10, pady=10)
 
     # ------------------------------------------------------------------ #
+
+    def _poll_model_ready(self):
+        if _analyzer_ready.is_set():
+            self.model_label.configure(text="✅  מודל מוכן", text_color=CLR_SUCCESS)
+            self.root.after(3000, lambda: self.model_label.configure(text=""))
+        else:
+            self.root.after(500, self._poll_model_ready)
 
     def _on_db_changed(self):
         self.db_count_label.configure(
