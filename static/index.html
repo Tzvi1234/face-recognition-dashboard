@@ -1,0 +1,441 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Face Recognition Dashboard</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --bg:       #0d1117;
+    --surface:  #161b22;
+    --card:     #1c2333;
+    --border:   #30363d;
+    --accent:   #388bfd;
+    --accent2:  #58a6ff;
+    --success:  #3fb950;
+    --warn:     #d29922;
+    --danger:   #f85149;
+    --text:     #e6edf3;
+    --muted:    #8b949e;
+    --r:        10px;
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+
+  body {
+    font-family: 'Inter', system-ui, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    height: 100vh;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+
+  /* ── Header ── */
+  header {
+    background: var(--surface);
+    border-bottom: 1px solid var(--border);
+    padding: 0 20px;
+    height: 56px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-shrink: 0;
+    gap: 12px;
+  }
+
+  header h1 { font-size: 17px; font-weight: 700; white-space: nowrap; }
+
+  .hbadges { display: flex; gap: 8px; align-items: center; }
+
+  .badge {
+    border: 1px solid var(--border);
+    border-radius: 20px;
+    padding: 3px 10px;
+    font-size: 11px;
+    color: var(--muted);
+    white-space: nowrap;
+  }
+  .badge.ok  { color: var(--success); border-color: var(--success); }
+  .badge.wait{ color: var(--warn);    border-color: var(--warn); }
+
+  /* ── Grid ── */
+  .grid {
+    display: grid;
+    grid-template-columns: 300px 1fr 290px;
+    gap: 12px;
+    padding: 12px;
+    flex: 1;
+    min-height: 0;
+  }
+
+  /* ── Card ── */
+  .card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--r);
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    min-height: 0;
+  }
+
+  .card-head {
+    padding: 12px 16px;
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-shrink: 0;
+  }
+  .card-head h2 { font-size: 13px; font-weight: 600; }
+
+  .card-body {
+    padding: 14px;
+    flex: 1;
+    overflow-y: auto;
+    scrollbar-width: thin;
+    scrollbar-color: var(--border) transparent;
+  }
+
+  /* ── Form ── */
+  label.lbl { display: block; font-size: 11px; color: var(--muted); margin-bottom: 5px; }
+
+  input[type=text] {
+    width: 100%;
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 7px;
+    padding: 9px 12px;
+    color: var(--text);
+    font-size: 13px;
+    font-family: inherit;
+    outline: none;
+    transition: border-color .2s;
+    margin-bottom: 10px;
+  }
+  input[type=text]:focus { border-color: var(--accent); }
+
+  .btn {
+    display: block;
+    width: 100%;
+    padding: 9px 14px;
+    border: none;
+    border-radius: 7px;
+    font-size: 13px;
+    font-weight: 600;
+    font-family: inherit;
+    cursor: pointer;
+    transition: filter .15s, opacity .15s;
+  }
+  .btn:hover:not(:disabled) { filter: brightness(1.15); }
+  .btn:disabled { opacity: .45; cursor: not-allowed; }
+  .btn-blue  { background: var(--accent);  color: #fff; }
+  .btn-green { background: var(--success); color: #fff; }
+  .btn-red   { background: var(--danger);  color: #fff; width: auto; padding: 4px 10px; font-size: 11px; border-radius: 6px; }
+
+  /* ── Progress ── */
+  .progress-wrap {
+    background: var(--card);
+    border-radius: 6px;
+    height: 7px;
+    margin: 8px 0 4px;
+    overflow: hidden;
+  }
+  .progress-fill {
+    height: 100%;
+    background: var(--accent);
+    border-radius: 6px;
+    transition: width .4s ease;
+  }
+  .progress-msg { font-size: 11px; color: var(--muted); min-height: 16px; }
+
+  /* ── Person chip ── */
+  .chip {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 7px;
+    padding: 7px 10px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 5px;
+    font-size: 12px;
+    gap: 8px;
+  }
+  .chip-del {
+    background: none;
+    border: none;
+    color: var(--muted);
+    cursor: pointer;
+    font-size: 13px;
+    padding: 2px 5px;
+    border-radius: 4px;
+    line-height: 1;
+  }
+  .chip-del:hover { background: var(--danger); color: #fff; }
+
+  /* ── Camera column ── */
+  .cam-wrap {
+    background: #000;
+    border-radius: 8px;
+    overflow: hidden;
+    position: relative;
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  #cam-img {
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+    display: block;
+  }
+  .rec-pill {
+    position: absolute;
+    top: 10px;
+    left: 10px;
+    background: rgba(0,0,0,.55);
+    border-radius: 20px;
+    padding: 4px 10px;
+    font-size: 11px;
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    backdrop-filter: blur(4px);
+  }
+  .rec-dot {
+    width: 7px; height: 7px;
+    background: var(--danger);
+    border-radius: 50%;
+    animation: blink 1s infinite;
+  }
+  @keyframes blink { 0%,100%{opacity:1} 50%{opacity:.25} }
+
+  /* Upload zone */
+  .drop-zone {
+    border: 2px dashed var(--border);
+    border-radius: 8px;
+    padding: 14px;
+    text-align: center;
+    cursor: pointer;
+    font-size: 12px;
+    color: var(--muted);
+    transition: border-color .2s, background .2s;
+    margin-top: 10px;
+  }
+  .drop-zone:hover { border-color: var(--accent); background: rgba(56,139,253,.06); }
+  #id-result { margin-top: 8px; font-size: 12px; }
+
+  /* ── Log column ── */
+  .stats {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+    margin-bottom: 12px;
+  }
+  .stat-box {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 10px;
+    text-align: center;
+  }
+  .stat-val  { font-size: 26px; font-weight: 700; color: var(--accent2); line-height: 1.1; }
+  .stat-lbl  { font-size: 10px; color: var(--muted); margin-top: 2px; }
+
+  .log-entry {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 9px 12px;
+    margin-bottom: 7px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    animation: fadeIn .3s ease;
+  }
+  @keyframes fadeIn { from{opacity:0;transform:translateY(-6px)} to{opacity:1;transform:none} }
+  .log-name { font-weight: 600; font-size: 13px; }
+  .log-meta { font-size: 11px; color: var(--muted); text-align: left; }
+  .conf-bar { height: 3px; background: var(--border); border-radius: 3px; margin-top: 3px; overflow: hidden; }
+  .conf-fill { height: 100%; background: var(--success); border-radius: 3px; }
+
+  /* ── Divider ── */
+  .divider { border: none; border-top: 1px solid var(--border); margin: 12px 0; }
+
+  /* ── Section label ── */
+  .section-lbl { font-size: 11px; font-weight: 600; color: var(--muted); margin-bottom: 8px; text-transform: uppercase; letter-spacing: .5px; }
+
+  /* ── Toast ── */
+  #toast {
+    position: fixed;
+    bottom: 20px;
+    left: 50%;
+    transform: translateX(-50%);
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 10px 20px;
+    font-size: 13px;
+    display: none;
+    z-index: 999;
+    box-shadow: 0 4px 24px rgba(0,0,0,.4);
+    pointer-events: none;
+    white-space: nowrap;
+  }
+
+  /* ── Mobile mode overlay ── */
+  #mobile-modal {
+    display: none;
+    position: fixed; inset: 0;
+    background: rgba(0,0,0,.8);
+    z-index: 900;
+    align-items: center;
+    justify-content: center;
+  }
+  #mobile-modal.open { display: flex; }
+  .modal-card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--r);
+    padding: 24px;
+    width: 340px;
+    max-width: 95vw;
+  }
+  .modal-card h3 { font-size: 15px; margin-bottom: 14px; }
+  #mobile-video { width: 100%; border-radius: 8px; background: #000; }
+  #mobile-result { margin-top: 10px; font-size: 13px; min-height: 20px; }
+  .modal-close { float: left; background: none; border: none; color: var(--muted); font-size: 20px; cursor: pointer; }
+
+  /* ── Responsive ── */
+  @media (max-width: 860px) {
+    body { overflow: auto; }
+    .grid { grid-template-columns: 1fr; height: auto; }
+    .card { max-height: none; }
+    .cam-wrap { min-height: 280px; }
+  }
+</style>
+</head>
+<body>
+
+<!-- ══ HEADER ══════════════════════════════════════════════════════════════ -->
+<header>
+  <h1>🎭&nbsp; Face Recognition Dashboard</h1>
+  <div class="hbadges">
+    <div class="badge wait" id="model-badge">⏳ טוען מודל…</div>
+    <div class="badge"      id="people-badge">👥 0 אנשים</div>
+    <button class="btn btn-blue"
+            style="width:auto;padding:5px 12px;font-size:12px;"
+            onclick="openMobile()">📱 מצלמת פלאפון</button>
+  </div>
+</header>
+
+<!-- ══ MAIN GRID ════════════════════════════════════════════════════════════ -->
+<div class="grid">
+
+  <!-- ── LEFT: TRAINING ──────────────────────────────────────────────────── -->
+  <div class="card">
+    <div class="card-head"><h2>🧠&nbsp; אימון אוטומטי</h2></div>
+    <div class="card-body">
+
+      <label class="lbl">שם האדם</label>
+      <input type="text" id="t-name" placeholder="למשל: ליאור בן דוד">
+
+      <label class="lbl">שאילתת חיפוש&nbsp;<span style="color:var(--muted)">(אופציונלי)</span></label>
+      <input type="text" id="t-query" placeholder='למשל: "Lior Ben David" face portrait'>
+
+      <button class="btn btn-blue" id="train-btn" onclick="startTraining()">
+        ⬇️&nbsp; הורד ואמן&nbsp;(~40 תמונות)
+      </button>
+
+      <div id="train-prog" style="display:none;margin-top:12px;">
+        <div class="progress-wrap"><div class="progress-fill" id="prog-bar" style="width:0%"></div></div>
+        <div class="progress-msg" id="prog-msg">מכין…</div>
+      </div>
+
+      <hr class="divider">
+
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+        <span class="section-lbl">אנשים במאגר</span>
+        <span id="people-cnt" style="font-size:11px;color:var(--muted)">0</span>
+      </div>
+      <div id="people-list"></div>
+
+    </div>
+  </div>
+
+  <!-- ── CENTER: CAMERA ──────────────────────────────────────────────────── -->
+  <div class="card">
+    <div class="card-head"><h2>📹&nbsp; זיהוי חי</h2></div>
+    <div class="card-body" style="padding:10px;display:flex;flex-direction:column;gap:10px;">
+
+      <div class="cam-wrap">
+        <img id="cam-img" src="/video_feed" alt="camera">
+        <div class="rec-pill"><div class="rec-dot"></div> LIVE</div>
+      </div>
+
+      <!-- Upload identify -->
+      <div>
+        <div class="section-lbl">🖼️&nbsp; זיהוי מתמונה</div>
+        <label class="drop-zone">
+          לחץ או גרור תמונה לכאן לזיהוי מהיר
+          <input type="file" id="img-file" accept="image/*" style="display:none" onchange="identifyImage(this)">
+        </label>
+        <div id="id-result"></div>
+      </div>
+
+    </div>
+  </div>
+
+  <!-- ── RIGHT: WHO PASSED BY ─────────────────────────────────────────────── -->
+  <div class="card">
+    <div class="card-head">
+      <h2>📋&nbsp; מי עבר?</h2>
+      <button class="btn btn-red" onclick="clearLog()">נקה</button>
+    </div>
+    <div class="card-body">
+
+      <div class="stats">
+        <div class="stat-box">
+          <div class="stat-val" id="s-unique">0</div>
+          <div class="stat-lbl">אנשים ייחודיים</div>
+        </div>
+        <div class="stat-box">
+          <div class="stat-val" id="s-total">0</div>
+          <div class="stat-lbl">זיהויים סה"כ</div>
+        </div>
+      </div>
+
+      <div id="log-list">
+        <div style="color:var(--muted);font-size:12px;text-align:center;padding:20px 0">
+          אין זיהויים עדיין — הפעל את המצלמה
+        </div>
+      </div>
+
+    </div>
+  </div>
+
+</div><!-- /grid -->
+
+<!-- ══ MOBILE MODAL ═════════════════════════════════════════════════════════ -->
+<div id="mobile-modal">
+  <div class="modal-card">
+    <button class="modal-close" onclick="closeMobile()">✕</button>
+    <h3>📱&nbsp; מצלמת פלאפון</h3>
+    <video id="mobile-video" autoplay playsinline muted></video>
+    <div id="mobile-result">ממתין לפנים…</div>
+    <button class="btn btn-green" style="margin-top:10px" onclick="snapMobile()">📸&nbsp; צלם ושלח</button>
+    <canvas id="mobile-canvas" style="display:none"></canvas>
+  </div>
+</div>
+
+<div id="toast"></div>
+<script src="/static/app.js"></script>
+</body>
+</html>
