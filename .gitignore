@@ -1,0 +1,7 @@
+.venv/
+__pycache__/
+*.pyc
+faces_db.pkl
+face_images/
+*.jpg
+*.png
